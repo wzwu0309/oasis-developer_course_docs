@@ -22,22 +22,99 @@ jobs:
           python3 - << 'EOF'
           import os, re
 
-          # 需要忽略的目录或文件
+          ROOT_DIR = "Oasis_Course_Docs"
+
           IGNORE_NAMES = {
-              ".git", ".github", ".DS_Store", "__pycache__",
-              "node_modules", ".idea", ".vscode", "sync_state.tsv"
+              ".git",
+              ".github",
+              ".gitignore",
+              ".DS_Store",
+              "__pycache__",
+              "node_modules",
+              ".idea",
+              ".vscode",
+              "sync_oasis_docs.sh",
+              "sync_state.tsv",
+              "README.md",
           }
-          MAX_DEPTH = 3  # 最大展示层级（例如 3 表示展示到 根目录 -> 章节 -> 小节文件夹）
+          IGNORE_EXTENSIONS = (".sh", ".tsv")
+
+          MAX_DEPTH = 3  # 从 Oasis_Course_Docs 往下算 3 层：章节 -> 小节 -> 具体文档文件名
+
+          CN_NUM_MAP = {
+              "零": 0, "〇": 0,
+              "一": 1, "壹": 1,
+              "二": 2, "贰": 2, "两": 2,
+              "三": 3, "叁": 3,
+              "四": 4, "肆": 4,
+              "五": 5, "伍": 5,
+              "六": 6, "陆": 6,
+              "七": 7, "柒": 7,
+              "八": 8, "捌": 8,
+              "九": 9, "玖": 9,
+          }
+
+          def cn_to_int(cn_str: str) -> int:
+              """将如 '一'、'十'、'十二'、'二十'、'二十三' 转换为整数"""
+              cn_str = cn_str.strip()
+              if not cn_str:
+                  return 999999
+              if cn_str.isdigit():
+                  return int(cn_str)
+
+              total = 0
+              current = 0
+              for ch in cn_str:
+                  if ch in CN_NUM_MAP:
+                      current = CN_NUM_MAP[ch]
+                  elif ch in ("十", "拾"):
+                      total += (current if current > 0 else 1) * 10
+                      current = 0
+                  elif ch in ("百", "佰"):
+                      total += (current if current > 0 else 1) * 100
+                      current = 0
+                  elif ch in ("千", "仟"):
+                      total += (current if current > 0 else 1) * 1000
+                      current = 0
+              return total + current
+
+          def natural_sort_key(name: str):
+              """
+              生成排序键：
+              1. 优先识别 '第X章' 中的中文/阿拉伯数字序号（如 第十章 -> 10，排在 第二章(2) 之后）
+              2. 识别开头的数字编号（如 1.10 -> (1, 10)，排在 1.2 -> (1, 2) 之后）
+              3. 其余片段按 数字转 int、文本转小写 交替拆解比较
+              """
+              m_chap = re.match(r"^\s*第\s*([一二三四五六七八九十百千万零〇壹贰叁肆伍陆柒捌玖拾佰仟\d]+)\s*章", name)
+              chap_order = cn_to_int(m_chap.group(1)) if m_chap else 999999
+
+              tokens = []
+              for part in re.split(r"(\d+)", name.lower()):
+                  if not part:
+                      continue
+                  if part.isdigit():
+                      tokens.append((0, int(part), ""))
+                  else:
+                      tokens.append((1, 0, part))
+
+              return (chap_order, tokens, name)
+
+          def should_ignore(name: str) -> bool:
+              if name in IGNORE_NAMES or name.startswith("._"):
+                  return True
+              if name.lower().endswith(IGNORE_EXTENSIONS):
+                  return True
+              return False
 
           def build_tree(dir_path, prefix="", depth=1):
-              if depth > MAX_DEPTH:
+              if depth > MAX_DEPTH or not os.path.exists(dir_path):
                   return []
               entries = [
                   e for e in os.listdir(dir_path)
-                  if e not in IGNORE_NAMES and not e.startswith("._")
+                  if not should_ignore(e)
               ]
-              # 文件夹排在前面，按名称排序
-              entries.sort(key=lambda x: (not os.path.isdir(os.path.join(dir_path, x)), x))
+              # 文件夹排在前面，随后严格按章节与数字编号次序排列
+              entries.sort(key=lambda x: (not os.path.isdir(os.path.join(dir_path, x)), natural_sort_key(x)))
 
               lines = []
               for idx, name in enumerate(entries):
@@ -52,7 +129,7 @@ jobs:
                       lines.extend(build_tree(full_path, prefix + extension, depth + 1))
               return lines
 
-          tree_lines = ["```text", "."] + build_tree(".") + ["```"]
+          tree_lines = ["```text", f"{ROOT_DIR}/"] + build_tree(ROOT_DIR) + ["```"]
           tree_block = "<!-- TREE_START -->\n" + "\n".join(tree_lines) + "\n<!-- TREE_END -->"
 
           readme_path = "README.md"
@@ -74,7 +151,7 @@ jobs:
           if new_content != content:
               with open(readme_path, "w", encoding="utf-8") as f:
                   f.write(new_content)
-              print("README.md 目录结构已更新。")
+              print("README.md 目录结构已按章节次序更新。")
           else:
               print("目录结构无变化，跳过更新。")
           EOF
@@ -85,6 +162,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add README.md
           if ! git diff --cached --quiet; then
-            git commit -m "docs: auto-update directory tree in README.md"
+            git commit -m "docs: auto-update sorted directory tree in README.md"
             git push
           fi
