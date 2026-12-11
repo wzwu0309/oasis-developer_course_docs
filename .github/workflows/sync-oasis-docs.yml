@@ -1,0 +1,52 @@
+name: Sync Oasis Course Docs
+
+on:
+  schedule:
+    # UTC 19:00 每周日 = 北京时间（UTC+8）每周一 03:00
+    - cron: '0 19 * * 0'
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'sync_oasis_docs.sh'
+      - '.github/workflows/sync-oasis-docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sync-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run course doc sync script
+        run: |
+          chmod +x sync_oasis_docs.sh
+          ./sync_oasis_docs.sh
+
+      - name: Commit and push updated docs
+        id: commit_docs
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Oasis_Course_Docs sync_state.tsv
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: sync Oasis course documents"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "没有新增或更新的课程文档。"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Trigger README tree update if docs changed
+        if: steps.commit_docs.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run update-readme.yml --ref ${{ github.ref_name }}

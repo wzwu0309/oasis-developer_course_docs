@@ -5,10 +5,13 @@ on:
     branches:
       - main
       - master
-  workflow_dispatch:  # 支持在 GitHub 网页端手动点击运行
+    paths:
+      - 'Oasis_Course_Docs/**'
+      - '.github/workflows/update-readme.yml'
+  workflow_dispatch:
 
 permissions:
-  contents: write     # 授予提交修改回仓库的权限
+  contents: write
 
 jobs:
   update-tree:
@@ -17,7 +20,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Generate directory tree and update README.md
+      - name: Generate sorted directory tree and update README.md
         run: |
           python3 - << 'EOF'
           import os, re
@@ -37,7 +40,7 @@ jobs:
               "sync_state.tsv",
               "README.md",
           }
-          IGNORE_EXTENSIONS = (".sh", ".tsv")
+          IGNORE_EXTENSIONS = (".sh", ".tsv", ".zip")
 
           MAX_DEPTH = 3  # 从 Oasis_Course_Docs 往下算 3 层：章节 -> 小节 -> 具体文档文件名
 
@@ -55,7 +58,6 @@ jobs:
           }
 
           def cn_to_int(cn_str: str) -> int:
-              """将如 '一'、'十'、'十二'、'二十'、'二十三' 转换为整数"""
               cn_str = cn_str.strip()
               if not cn_str:
                   return 999999
@@ -79,12 +81,6 @@ jobs:
               return total + current
 
           def natural_sort_key(name: str):
-              """
-              生成排序键：
-              1. 优先识别 '第X章' 中的中文/阿拉伯数字序号（如 第十章 -> 10，排在 第二章(2) 之后）
-              2. 识别开头的数字编号（如 1.10 -> (1, 10)，排在 1.2 -> (1, 2) 之后）
-              3. 其余片段按 数字转 int、文本转小写 交替拆解比较
-              """
               m_chap = re.match(r"^\s*第\s*([一二三四五六七八九十百千万零〇壹贰叁肆伍陆柒捌玖拾佰仟\d]+)\s*章", name)
               chap_order = cn_to_int(m_chap.group(1)) if m_chap else 999999
 
@@ -113,7 +109,6 @@ jobs:
                   e for e in os.listdir(dir_path)
                   if not should_ignore(e)
               ]
-              # 文件夹排在前面，随后严格按章节与数字编号次序排列
               entries.sort(key=lambda x: (not os.path.isdir(os.path.join(dir_path, x)), natural_sort_key(x)))
 
               lines = []
@@ -156,7 +151,7 @@ jobs:
               print("目录结构无变化，跳过更新。")
           EOF
 
-      - name: Commit and push if changed
+      - name: Commit and push updated README
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
