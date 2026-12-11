@@ -1,0 +1,90 @@
+name: Update README Directory Tree
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:  # 支持在 GitHub 网页端手动点击运行
+
+permissions:
+  contents: write     # 授予提交修改回仓库的权限
+
+jobs:
+  update-tree:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate directory tree and update README.md
+        run: |
+          python3 - << 'EOF'
+          import os, re
+
+          # 需要忽略的目录或文件
+          IGNORE_NAMES = {
+              ".git", ".github", ".DS_Store", "__pycache__",
+              "node_modules", ".idea", ".vscode", "sync_state.tsv"
+          }
+          MAX_DEPTH = 3  # 最大展示层级（例如 3 表示展示到 根目录 -> 章节 -> 小节文件夹）
+
+          def build_tree(dir_path, prefix="", depth=1):
+              if depth > MAX_DEPTH:
+                  return []
+              entries = [
+                  e for e in os.listdir(dir_path)
+                  if e not in IGNORE_NAMES and not e.startswith("._")
+              ]
+              # 文件夹排在前面，按名称排序
+              entries.sort(key=lambda x: (not os.path.isdir(os.path.join(dir_path, x)), x))
+
+              lines = []
+              for idx, name in enumerate(entries):
+                  full_path = os.path.join(dir_path, name)
+                  is_last = (idx == len(entries) - 1)
+                  connector = "└── " if is_last else "├── "
+                  display_name = f"{name}/" if os.path.isdir(full_path) else name
+                  lines.append(f"{prefix}{connector}{display_name}")
+
+                  if os.path.isdir(full_path):
+                      extension = "    " if is_last else "│   "
+                      lines.extend(build_tree(full_path, prefix + extension, depth + 1))
+              return lines
+
+          tree_lines = ["```text", "."] + build_tree(".") + ["```"]
+          tree_block = "<!-- TREE_START -->\n" + "\n".join(tree_lines) + "\n<!-- TREE_END -->"
+
+          readme_path = "README.md"
+          if not os.path.exists(readme_path):
+              raise FileNotFoundError("根目录未找到 README.md")
+
+          with open(readme_path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          new_content, count = re.subn(
+              r"<!-- TREE_START -->[\s\S]*?<!-- TREE_END -->",
+              tree_block,
+              content
+          )
+
+          if count == 0:
+              raise ValueError("README.md 中未找到 <!-- TREE_START --> 和 <!-- TREE_END --> 标记")
+
+          if new_content != content:
+              with open(readme_path, "w", encoding="utf-8") as f:
+                  f.write(new_content)
+              print("README.md 目录结构已更新。")
+          else:
+              print("目录结构无变化，跳过更新。")
+          EOF
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          if ! git diff --cached --quiet; then
+            git commit -m "docs: auto-update directory tree in README.md"
+            git push
+          fi
